@@ -96,11 +96,25 @@
     };
   }
 
-  /** Re-run detection across every column after an edit. */
-  function detectAll(names, rows) {
+  /** Re-run detection across every column after an edit. Columns the user
+      has explicitly re-typed keep their override; only the level list is
+      refreshed so new categories still appear. */
+  function detectAll(names, rows, previous) {
     return names.map(function (name, ci) {
       var col = rows.map(function (r) { return r[ci]; });
       var d = detectColumn(col);
+      var prior = null;
+      if (previous) {
+        for (var k = 0; k < previous.length; k++) if (previous[k].name === name) { prior = previous[k]; break; }
+      }
+      if (prior && prior.overridden) {
+        return {
+          name: name, type: prior.type,
+          levels: prior.type === 'categorical' ? uniqueLevels(rows, name) : [],
+          numericRatio: d.numericRatio, distinctCount: d.distinctCount,
+          nonEmpty: d.nonEmpty, identifier: prior.type === 'identifier', overridden: true
+        };
+      }
       return {
         name: name, type: d.type, levels: d.levels,
         numericRatio: d.numericRatio, distinctCount: d.distinctCount,
@@ -189,7 +203,7 @@
       return {
         name: c.name, type: type, levels: levels,
         numericRatio: c.numericRatio, distinctCount: c.distinctCount,
-        nonEmpty: c.nonEmpty, identifier: false
+        nonEmpty: c.nonEmpty, identifier: type === 'identifier', overridden: true
       };
     });
     set({ dataset: Object.assign({}, state.dataset, { columns: cols }) });
@@ -215,7 +229,7 @@
       copy[ci] = value;
       return copy;
     });
-    set({ dataset: Object.assign({}, state.dataset, { rows: rows, columns: detectAll(state.dataset.columns.map(function (c) { return c.name; }), rows) }) });
+    set({ dataset: Object.assign({}, state.dataset, { rows: rows, columns: detectAll(state.dataset.columns.map(function (c) { return c.name; }), rows, state.dataset.columns) }) });
   }
 
   function addRow() {
@@ -227,15 +241,15 @@
   function deleteRow(i) {
     if (!state.dataset) return;
     var rows = state.dataset.rows.filter(function (_, k) { return k !== i; });
-    set({ dataset: Object.assign({}, state.dataset, { rows: rows, columns: detectAll(state.dataset.columns.map(function (c) { return c.name; }), rows) }) });
+    set({ dataset: Object.assign({}, state.dataset, { rows: rows, columns: detectAll(state.dataset.columns.map(function (c) { return c.name; }), rows, state.dataset.columns) }) });
   }
 
-  /* Quiet: controllers call this while rendering, so notifying subscribers here
-     would re-enter the router and rebuild the page mid-render. Keyed on analysis
-     kind: re-running with different variables refreshes that entry, so the report
-     shows what each analysis currently says rather than every intermediate
-     selection passed through on the way there. Simple and multiple regression
-     are separate kinds, so both are kept. */
+  /* Keyed on analysis kind: re-running with different variables refreshes that
+     entry, so the report shows what each analysis currently says rather than
+     every intermediate selection passed through on the way there. Simple and
+     multiple regression are separate kinds, so both are kept. Notifying is
+     safe: the router only re-renders a section when the dataset itself
+     changes, so subscribers just refresh the topbar counters here. */
   function addResult(record) {
     var sig = record.kind || '';
     var entry = Object.assign({
@@ -251,7 +265,7 @@
       if (results[i].sig === sig) { at = i; break; }
     }
     if (at === -1) results.push(entry); else results[at] = entry;
-    set({ results: results }, { quiet: true });
+    set({ results: results });
   }
 
   function clearResults() { set({ results: [] }); }

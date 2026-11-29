@@ -87,28 +87,31 @@
     return out.sort(asc);
   }
 
-  /** Adjusted Fisher-Pearson skewness (G1). 0 for a symmetric sample. */
+  /** Adjusted Fisher-Pearson skewness (G1), matching Excel SKEW / R e1071
+      type 2 / scipy skew(bias=False). Moments are population moments; the
+      sample-standard-deviation shortcut silently scales the result by
+      ((n-1)/n)^1.5, which is wrong. */
   function skewness(a) {
     var n = a.length;
     if (n < 3) return NaN;
-    var m = mean(a), s = std(a);
-    if (!s) return 0;
-    var m3 = 0;
-    for (var i = 0; i < n; i++) m3 += Math.pow((a[i] - m) / s, 3);
-    m3 /= n;
-    return Math.sqrt(n * (n - 1)) / (n - 2) * m3;
+    var m = mean(a), m2 = 0, m3 = 0;
+    for (var i = 0; i < n; i++) { var d = a[i] - m; m2 += d * d; m3 += d * d * d; }
+    m2 /= n; m3 /= n;
+    if (m2 === 0) return 0;
+    var g1 = m3 / Math.pow(m2, 1.5);
+    return Math.sqrt(n * (n - 1)) / (n - 2) * g1;
   }
 
-  /** Adjusted excess kurtosis (G2). 0 for a normal sample. */
+  /** Adjusted excess kurtosis (G2), matching Excel KURT / scipy
+      kurtosis(bias=False). 0 for a normal sample. */
   function kurtosis(a) {
     var n = a.length;
     if (n < 4) return NaN;
-    var m = mean(a), s = std(a);
-    if (!s) return 0;
-    var m4 = 0;
-    for (var i = 0; i < n; i++) m4 += Math.pow((a[i] - m) / s, 4);
-    m4 /= n;
-    var g2 = m4 - 3;
+    var m = mean(a), m2 = 0, m4 = 0;
+    for (var i = 0; i < n; i++) { var d = a[i] - m; m2 += d * d; m4 += d * d * d * d; }
+    m2 /= n; m4 /= n;
+    if (m2 === 0) return 0;
+    var g2 = m4 / (m2 * m2) - 3;
     return (n - 1) / ((n - 2) * (n - 3)) * ((n + 1) * g2 + 6);
   }
 
@@ -137,6 +140,9 @@
       m2 += d * d; m3 += d * d * d; m4 += d * d * d * d;
     }
     m2 /= n; m3 /= n; m4 /= n;
+    if (m2 === 0) {
+      return { applicable: false, n: n, reason: 'All values are identical, so distribution shape is undefined.' };
+    }
 
     var b1 = m3 / Math.pow(m2, 1.5);   // biased skewness
     var b2 = m4 / (m2 * m2);           // biased kurtosis (Pearson, normal = 3)
@@ -180,7 +186,12 @@
   function normPdf(z) { return Math.exp(-0.5 * z * z) / Math.sqrt(2 * Math.PI); }
   function normCdf(z) { return jStat.normal.cdf(z, 0, 1); }
   function normInv(p) { return jStat.normal.inv(p, 0, 1); }
-  function tanh(z) { var e = Math.exp(2 * z); return (e - 1) / (e + 1); }
+  function tanh(z) {
+    if (Math.tanh) return Math.tanh(z);
+    if (z > 20) return 1;
+    if (z < -20) return -1;
+    var e = Math.exp(2 * z); return (e - 1) / (e + 1);
+  }
 
   /** Composite Simpson's rule on [a, b] with n (even) subintervals. */
   function simpson(f, a, b, n) {
@@ -470,6 +481,23 @@
     return [d - 1.959964 * se, d + 1.959964 * se];
   }
 
+  /** Cohen's d for paired samples: mean difference / SD of the differences
+      (d_z). The pooled-SD form used for independent groups understates a
+      within-subject change because it ignores the pairing. */
+  function cohensDz(diff) {
+    if (diff.length < 2) return NaN;
+    var sd = std(diff);
+    if (!sd) return 0;
+    return mean(diff) / sd;
+  }
+
+  /** Approximate 95% CI for paired d_z. */
+  function dzCI(d, n) {
+    if (!isNum(d) || n < 2) return null;
+    var se = Math.sqrt(1 / n + (d * d) / (2 * n));
+    return [d - 1.959964 * se, d + 1.959964 * se];
+  }
+
   /** Brown-Forsythe form of Levene's test (median-centred, more robust). */
   function leveneTest(groups) {
     var gs = [];
@@ -676,26 +704,34 @@
     var df = m - 2;
     var mse = ssRes / df;
     var seB1 = Math.sqrt(mse / sxx);
-    var t1 = seB1 > 0 ? b1 / seB1 : 0;
-    var F = (1 - r2) > 0 ? (r2 / (1 - r2)) * df : 0;
+    var seB0 = Math.sqrt(mse * (1 / m + mx * mx / sxx));
+    // A perfect fit (ssRes === 0) has infinite t and F and p = 0. Reporting
+    // t = 0 / p = 1 there would claim a deterministic line is non-significant.
+    var perfect = ssRes === 0 && ssTot > 0;
+    var t1 = perfect ? Infinity : (seB1 > 0 ? b1 / seB1 : 0);
+    var t0 = perfect ? Infinity : (seB0 > 0 ? b0 / seB0 : 0);
+    var F = perfect ? Infinity : ((1 - r2) > 0 ? (r2 / (1 - r2)) * df : 0);
+    var residuals = [];
+    for (i = 0; i < m; i++) residuals.push(pairs[i][1] - fitted[i]);
     return {
       intercept: b0, slope: b1,
-      seIntercept: Math.sqrt(mse * (1 / m + mx * mx / sxx)), seSlope: seB1,
-      tIntercept: (mse * (1 / m + mx * mx / sxx)) > 0 ? b0 / Math.sqrt(mse * (1 / m + mx * mx / sxx)) : 0,
+      seIntercept: seB0, seSlope: seB1,
+      tIntercept: t0,
       t: t1,
-      pSlope: 2 * (1 - jStat.studentt.cdf(Math.abs(t1), df)),
-      pIntercept: 2 * (1 - jStat.studentt.cdf(Math.abs(b0 / Math.sqrt(mse * (1 / m + mx * mx / sxx))), df)),
+      pSlope: perfect ? 0 : 2 * (1 - jStat.studentt.cdf(Math.abs(t1), df)),
+      pIntercept: perfect ? 0 : 2 * (1 - jStat.studentt.cdf(Math.abs(t0), df)),
       r: pearsonR(pairs.map(function (p) { return p[0]; }), pairs.map(function (p) { return p[1]; })),
       rSquared: r2,
       adjR2: 1 - (1 - r2) * (m - 1) / df,
       r2CI: rSquaredCI(r2, m),
       seEstimate: Math.sqrt(mse),
-      F: F, modelP: 1 - jStat.centralF.cdf(F, 1, df),
+      F: F, modelP: perfect ? 0 : 1 - jStat.centralF.cdf(F, 1, df),
       n: m, df: df,
       ssRes: ssRes, ssTot: ssTot, msRes: mse,
       x: pairs.map(function (p) { return p[0]; }),
       y: pairs.map(function (p) { return p[1]; }),
       fitted: fitted,
+      residuals: residuals,
       dropped: Math.min(x.length, y.length) - m
     };
   }
@@ -759,8 +795,9 @@
     var r2 = ssTot > 0 ? 1 - ssRes / ssTot : 0;
     var msRes = ssRes / dfRes;
     var msModel = (ssTot - ssRes) / dfMod;
-    var F = msRes > 0 ? msModel / msRes : 0;
-    var modelP = 1 - jStat.centralF.cdf(F, dfMod, dfRes);
+    var perfect = ssRes === 0 && ssTot > 0;
+    var F = perfect ? Infinity : (msRes > 0 ? msModel / msRes : 0);
+    var modelP = perfect ? 0 : 1 - jStat.centralF.cdf(F, dfMod, dfRes);
 
     // Standardised betas: b_k * sd(X_k) / sd(y), so predictors measured on
     // different scales can be compared directly.
@@ -774,10 +811,10 @@
     var names = ['(Constant)'].concat(labels || []);
     var coefs = beta.map(function (bi, k) {
       var se = Math.sqrt(msRes * inv[k][k]);
-      var t = se > 0 ? bi / se : 0;
+      var t = perfect ? Infinity : (se > 0 ? bi / se : 0);
       return {
         label: names[k] || ('X' + k), b: bi, se: se, t: t,
-        p: 2 * (1 - jStat.studentt.cdf(Math.abs(t), dfRes)),
+        p: perfect ? 0 : 2 * (1 - jStat.studentt.cdf(Math.abs(t), dfRes)),
         betaStd: k === 0 || !xsd[k - 1] || !ysd ? NaN : bi * xsd[k - 1] / ysd
       };
     });
@@ -814,7 +851,9 @@
   /* ---------------------------------------------------------- formatting  */
 
   function fmt(x, d) {
-    if (typeof x !== 'number' || !isFinite(x)) return DASH;
+    if (typeof x !== 'number' || Number.isNaN(x)) return DASH;
+    if (x === Infinity) return '∞';
+    if (x === -Infinity) return '−∞';
     return x.toFixed(d === undefined ? 3 : d);
   }
 
@@ -868,7 +907,7 @@
     dAgostinoPearson: dAgostinoPearson,
     pearsonR: pearsonR, spearmanRho: spearmanRho, corrP: corrP, corrCI: corrCI,
     independentT: independentT, pairedT: pairedT, cohensD: cohensD, hedgesG: hedgesG,
-    dCI: dCI, leveneTest: leveneTest,
+    dCI: dCI, cohensDz: cohensDz, dzCI: dzCI, leveneTest: leveneTest,
     oneWayAnova: oneWayAnova, tukeyHSD: tukeyHSD, etaSqCI: etaSqCI,
     chiSquareIndependence: chiSquareIndependence,
     simpleRegression: simpleRegression, multipleRegression: multipleRegression,

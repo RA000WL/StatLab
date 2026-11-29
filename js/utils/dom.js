@@ -41,11 +41,19 @@
 
   /**
    * A labelled control row. `control` is the input element.
-   * `hint` renders as small help text under the control.
+   * `hint` renders as small help text under the control. The label is
+   * programmatically associated with the control for screen readers.
    */
+  var fieldSeq = 0;
   function field(labelText, control, hint) {
+    var id = 'fld_' + (++fieldSeq);
+    var targets = control && control.querySelectorAll ? control.querySelectorAll('input, select, textarea') : [];
+    if (control && /^(input|select|textarea)$/i.test(control.tagName)) targets = [control];
+    if (targets.length === 1 && !targets[0].id) targets[0].id = id;
+    var labelAttrs = { class: 'field-label', text: labelText };
+    if (targets.length === 1 && targets[0].id) labelAttrs.for = targets[0].id;
     return el('div', { class: 'field' }, [
-      el('label', { class: 'field-label', text: labelText }),
+      el('label', labelAttrs),
       control,
       hint ? el('p', { class: 'field-hint', text: hint }) : null
     ]);
@@ -131,15 +139,15 @@
         if (c.render) {
           append(cell, c.render(r));
         } else if (c.star) {
-          cell.textContent = isNumCell && isFinite(raw) ? Stats.fmt(raw, c.dp) : '—';
+          cell.textContent = isNumCell && !Number.isNaN(raw) ? Stats.fmt(raw, c.dp) : '—';
           var st = Stats.stars(r[c.star]);
           if (st && isNumCell) cell.appendChild(el('sup', { class: 'stars', text: st }));
         } else if (c.stars) {
           // Significance-star column, where the value is a p-value.
           cell.textContent = Stats.fmtP(raw) + Stats.stars(raw);
         } else if (c.dp !== undefined || (c.mono !== false && isNumCell)) {
-          if (isNumCell && !isFinite(raw)) {
-            cell.textContent = '—';           // NaN / Infinity read as a dash
+          if (isNumCell && Number.isNaN(raw)) {
+            cell.textContent = '—';           // NaN reads as a dash
           } else if (!isNumCell) {
             cell.textContent = raw === null || raw === undefined ? '—' : String(raw);
           } else if (c.dp !== undefined) {
@@ -155,7 +163,7 @@
       });
       tbody.appendChild(tr);
     });
-    return el('div', { class: 'table-wrap' }, el('table', { class: 'stat-table' }, [thead, tbody]));
+    return el('div', { class: 'table-wrap' }, el('table', { class: 'stat-table' + (columns.length > 2 ? ' wide' : '') }, [thead, tbody]));
   }
 
   /** A labelled number, the workhorse of the results area. */
@@ -224,11 +232,79 @@
       .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
 
+  /* ------------------------------------------------- toasts and modal */
+
+  /** Brief, non-blocking feedback in the corner of the screen. */
+  function toast(message, kind) {
+    var host = document.getElementById('toasts');
+    if (!host) {
+      host = el('div', { id: 'toasts', class: 'toasts', role: 'status', 'aria-live': 'polite' });
+      document.body.appendChild(host);
+    }
+    var t = el('div', { class: 'toast toast-' + (kind || 'info') }, [
+      el('span', { class: 'toast-dot', 'aria-hidden': 'true' }),
+      el('span', { class: 'toast-msg', text: message })
+    ]);
+    host.appendChild(t);
+    requestAnimationFrame(function () { t.classList.add('is-in'); });
+    setTimeout(function () {
+      t.classList.remove('is-in');
+      t.classList.add('is-out');
+      setTimeout(function () { if (t.parentNode) t.parentNode.removeChild(t); }, 320);
+    }, 3600);
+    while (host.children.length > 4) host.removeChild(host.firstChild);
+  }
+
+  /**
+   * A modal dialog built from DOM nodes. Closes on Esc, on backdrop click,
+   * and on its close button; focus returns to whatever opened it.
+   */
+  function modal(titleText, contentNodes, opts) {
+    opts = opts || {};
+    var prevFocus = document.activeElement;
+    var overlay = el('div', { class: 'modal-overlay' });
+    var closeBtn = el('button', { class: 'icon-btn modal-close', type: 'button', 'aria-label': 'Close dialog', text: '✕' });
+    var panel = el('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': titleText }, [
+      el('div', { class: 'modal-head' }, [
+        el('h3', { class: 'modal-title', text: titleText }),
+        closeBtn
+      ]),
+      el('div', { class: 'modal-body' }, contentNodes)
+    ]);
+    overlay.appendChild(panel);
+
+    function close() {
+      document.removeEventListener('keydown', onKey, true);
+      overlay.classList.remove('is-in');
+      setTimeout(function () { if (overlay.parentNode) overlay.parentNode.removeChild(overlay); }, 200);
+      if (prevFocus && prevFocus.focus) prevFocus.focus();
+      if (opts.onClose) opts.onClose();
+    }
+    function onKey(e) {
+      if (e.key === 'Escape') { e.stopPropagation(); close(); }
+      if (e.key === 'Tab') {
+        var focusables = panel.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])');
+        if (!focusables.length) return;
+        var first = focusables[0], last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      }
+    }
+    closeBtn.addEventListener('click', close);
+    overlay.addEventListener('click', function (e) { if (e.target === overlay) close(); });
+    document.addEventListener('keydown', onKey, true);
+    document.body.appendChild(overlay);
+    requestAnimationFrame(function () { overlay.classList.add('is-in'); });
+    closeBtn.focus();
+    return { close: close, overlay: overlay };
+  }
+
   global.UI = {
     el: el, append: append, clear: clear, field: field, select: select,
     checkboxList: checkboxList, radioList: radioList, button: button, buttonRow: buttonRow,
     card: card, table: table, stat: stat, statGrid: statGrid, verdict: verdict,
     interpretation: interpretation, note: note, empty: empty, chartBox: chartBox,
-    spacer: spacer, download: download, escapeHtml: escapeHtml
+    spacer: spacer, download: download, escapeHtml: escapeHtml,
+    toast: toast, modal: modal
   };
 })(window);

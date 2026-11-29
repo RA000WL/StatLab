@@ -8,12 +8,12 @@
 
   var el = UI.el;
 
-  var PREVIEW_ROWS = 60;
-
   /* -------------------------------------------------------------- parsing */
 
   /** RFC-4180-ish CSV reader that handles quotes, embedded commas and newlines. */
   function parseCSV(text) {
+    // Strip a UTF-8 BOM so the first header name does not start with \uFEFF.
+    if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
     var delim = detectDelimiter(text);
     var rows = [], row = [], field = '', i = 0, inQuotes = false;
     while (i < text.length) {
@@ -60,11 +60,17 @@
       return s || ('Column' + (i + 1));
     });
     // Guarantee unique names so lookups by column name stay unambiguous.
+    // Generated suffixes are registered too, so "A", "A", "A_2" cannot collide.
     var seen = Object.create(null);
     header = header.map(function (h) {
-      if (seen[h]) { var n = h + '_' + (seen[h] + 1); seen[h]++; return n; }
-      seen[h] = 1;
-      return h;
+      var name = h;
+      if (seen[name]) {
+        var n = 2;
+        while (seen[h + '_' + n]) n++;
+        name = h + '_' + n;
+      }
+      seen[name] = 1;
+      return name;
     });
     var rows = trimmed.slice(1).map(function (r) {
       return header.map(function (_, i) {
@@ -85,7 +91,10 @@
       reader.onload = function (e) {
         try {
           if (/\.(csv|txt|tsv)$/.test(name)) {
-            resolve(fromAOA(parseCSV(String(e.target.result))));
+            // The buffer must be decoded as text — String(arrayBuffer) would
+            // produce "[object ArrayBuffer]" and silently lose every row.
+            var text = new TextDecoder('utf-8').decode(new Uint8Array(e.target.result));
+            resolve(fromAOA(parseCSV(text)));
           } else if (/\.xlsx?$/.test(name)) {
             if (!global.XLSX) throw new Error('The Excel library did not load. Check your connection and reload.');
             var wb = XLSX.read(new Uint8Array(e.target.result), { type: 'array' });
@@ -101,17 +110,17 @@
   }
 
   /* ------------------------------------------------------ sample dataset */
-  /* A small synthetic survey, so a student can try every analysis before
-     uploading anything of their own. */
+  /* A small synthetic coffee-roastery batch log, so a student can try every
+     analysis before uploading anything of their own. Origins shift the cup
+     score (ANOVA), process depends on origin (chi-square), and moisture /
+     roast time drive the score (regression), so every test has a real
+     signal to find. */
   function sampleData() {
-    var levels = {
-      gender: ['Female', 'Male', 'Other'],
-      faculty: ['BICT', 'Education', 'Management', 'Science'],
-      year: ['1', '2', '3', '4'],
-      library: ['Never', 'Rarely', 'Sometimes', 'Often'],
-      job: ['No', 'Yes'],
-      device: ['Mobile', 'Laptop', 'Both']
-    };
+    var origins = ['Ethiopia', 'Colombia', 'Brazil'];
+    var roasts = ['Light', 'Medium', 'Dark'];
+    var washedShare = { Ethiopia: 0.8, Colombia: 0.55, Brazil: 0.25 };
+    var altitudeBase = { Ethiopia: 1900, Colombia: 1600, Brazil: 1100 };
+    var originBonus = { Ethiopia: 2.2, Colombia: 0.6, Brazil: -1.4 };
     // Deterministic pseudo-random so the sample is identical for everyone.
     var seed = 20260930;
     function rnd() { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; }
@@ -121,42 +130,53 @@
 
     var rows = [];
     for (var i = 0; i < 120; i++) {
-      var gender = pick(levels.gender);
-      var faculty = pick(levels.faculty);
-      var year = pick(levels.year);
-      var study = clamp(Math.round(3.4 + gauss() * 1.5 + (4 - Number(year)) * 0.28), 0, 12);
-      var social = clamp(Math.round(3.1 + gauss() * 1.7), 0, 9);
-      var sleep = clamp(+(6.9 - social * 0.16 + gauss() * 0.75).toFixed(1), 3, 10);
-      var library = pick(levels.library);
-      var job = rnd() < 0.24 ? 'Yes' : 'No';
-      var device = pick(levels.device);
-      // Exam score is built from study hours, sleep, and social media use so
-      // the dataset has relationships worth finding.
-      var gpa = clamp(2.55 + study * 0.135 - social * 0.115 + (sleep - 7) * 0.16 + (library === 'Often' ? 0.16 : 0) + gauss() * 0.42, 1.4, 4.1);
+      var origin = pick(origins);
+      var roast = pick(roasts);
+      var process = rnd() < washedShare[origin] ? 'Washed' : 'Natural';
+      var altitude = Math.round(clamp(altitudeBase[origin] + gauss() * 120, 700, 2300));
+      var charge = clamp(+(198 + gauss() * 4).toFixed(1), 188, 210);
+      var roastMin = clamp(+(10.8 + gauss() * 1.4 + (roast === 'Dark' ? 1.6 : roast === 'Light' ? -1.4 : 0)).toFixed(1), 7.5, 15);
+      var moisture = clamp(+(10.6 + gauss() * 1.1 - (roast === 'Dark' ? 0.6 : 0)).toFixed(1), 8, 13);
+      var acidity = clamp(+(6.6 + (origin === 'Ethiopia' ? 0.9 : origin === 'Colombia' ? 0.3 : 0) +
+        (roast === 'Light' ? 0.6 : roast === 'Dark' ? -0.5 : 0) + (altitude - 1500) / 400 + gauss() * 0.35).toFixed(1), 5, 9.5);
+      var body = clamp(+(6.8 + (origin === 'Brazil' ? 0.7 : 0) +
+        (roast === 'Dark' ? 0.7 : roast === 'Light' ? -0.4 : 0) + gauss() * 0.35).toFixed(1), 5, 9.5);
+      // Cup score is built from charge temperature, moisture and roast time
+      // plus an origin effect, so regression and ANOVA both find something.
+      var cup = clamp(+(78 + 0.06 * charge - 1.3 * moisture + 0.35 * roastMin + originBonus[origin] + gauss() * 0.7).toFixed(1), 75, 94);
+      var moistureCell = String(moisture), cupCell = String(cup);
+      if (i % 29 === 0) moistureCell = '';   // a few blanks to show missing-value handling
+      if (i % 41 === 0) cupCell = 'NA';
       rows.push([
-        'R' + String(i + 1).padStart(3, '0'),
-        gender, faculty, year,
-        String(study), String(social), String(sleep), String(gpa.toFixed(2)),
-        library, job, device
+        'B' + String(i + 1).padStart(3, '0'),
+        origin, process, roast,
+        cupCell, moistureCell, String(roastMin), String(charge),
+        String(acidity), String(body), String(altitude)
       ]);
     }
     return {
-      columns: ['Respondent', 'Gender', 'Faculty', 'Year', 'Study_Hours', 'Social_Media_Hours', 'Sleep_Hours', 'GPA', 'Library_Use', 'Part_Time_Job', 'Main_Device'],
+      columns: ['Batch', 'Origin', 'Process', 'Roast', 'Cup_Score', 'Moisture_Pct', 'Roast_Min', 'Charge_C', 'Acidity', 'Body', 'Altitude_m'],
       rows: rows
     };
   }
 
   /* ------------------------------------------------------------ rendering */
 
+  var PREVIEW_PAGE_SIZE = 60;
+  var previewPage = 0;
+  var rootHost = null;
+
   function render(host) {
+    rootHost = host;
     UI.clear(host);
-    if (!State.hasData()) { host.appendChild(uploadPanel()); return; }
+    if (!State.hasData()) { previewPage = 0; host.appendChild(uploadPanel()); return; }
     host.appendChild(datasetPanel());
   }
 
   function uploadPanel() {
-    var drop = el('div', { class: 'dropzone', tabindex: '0', role: 'button' }, [
+    var drop = el('div', { class: 'dropzone', tabindex: '0', role: 'button', 'aria-label': 'Upload a CSV or Excel file' }, [
       el('div', { class: 'dropzone-inner' }, [
+        el('div', { class: 'dropzone-icon', 'aria-hidden': 'true', html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4M12 4L7.5 8.5M12 4l4.5 4.5"/><path d="M4 15v3.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V15"/></svg>' }),
         el('p', { class: 'dropzone-title', text: 'Drop a CSV or Excel file here' }),
         el('p', { class: 'dropzone-sub', text: 'or press Enter to choose a file' }),
         el('p', { class: 'dropzone-note', text: 'Everything is read in your browser. Nothing is uploaded to a server.' })
@@ -171,6 +191,7 @@
       readFile(file).then(function (parsed) {
         if (!parsed.rows.length) { status.textContent = 'That file has a header but no data rows.'; return; }
         State.setDataset(file.name.replace(/\.[^.]+$/, ''), parsed.columns, parsed.rows);
+        UI.toast('Loaded ' + parsed.rows.length + ' rows × ' + parsed.columns.length + ' columns from ' + file.name + '.', 'ok');
       }).catch(function (err) {
         status.innerHTML = '';
         status.appendChild(UI.note('error', err.message));
@@ -194,18 +215,18 @@
     return el('div', { class: 'stack' }, [
       el('div', { class: 'page-head' }, [
         el('h2', { class: 'page-title', text: 'Start with your data' }),
-        el('p', { class: 'page-lede', text: 'Upload a file, or load a sample survey to see how StatLab works.' })
+        el('p', { class: 'page-lede', text: 'Upload a file, or load a sample dataset to see how StatLab works.' })
       ]),
       drop, fileInput, status,
       UI.buttonRow([
-        UI.button('Load sample survey', function () {
-          State.setDataset('Sample student survey', sample.columns, sample.rows);
-        }, 'ghost'),
-        UI.button('Clear data', function () { State.clearDataset(); }, 'ghost')
+        UI.button('Load sample data', function () {
+          State.setDataset('Sample roastery batches', sample.columns, sample.rows);
+          UI.toast('Sample roastery loaded — 120 batches, 11 variables.', 'ok');
+        }, 'primary')
       ]),
       UI.card('What StatLab expects', [
         el('ul', { class: 'bullets' }, [
-          el('li', { text: 'One row per respondent, one column per variable.' }),
+          el('li', { text: 'One row per observation — a respondent, a batch, a plot — and one column per variable.' }),
           el('li', { text: 'A header row naming each variable. Names become the labels in every table, so keep them short.' }),
           el('li', { text: 'Leave a cell empty (or type NA) when a value is missing. StatLab drops that pair rather than guessing.' }),
           el('li', { text: 'Text columns are treated as categories. Numeric columns are treated as measurements. You can change any of this below.' })
@@ -228,16 +249,25 @@
       ])
     ]);
 
-    var typeCard = UI.card('Variable types', [typeTable()], 'StatLab guesses these from your values. Change one if the guess is wrong.');
+    var typeCard = UI.card('Variable types', [typeTable()], 'StatLab guesses these from your values. Change one if the guess is wrong — your choice is kept even when you edit cells.');
     var preview = previewTable();
     return el('div', { class: 'stack' }, [
       head,
       UI.buttonRow([
         UI.button('Replace data', function () { State.clearDataset(); }, 'ghost'),
-        UI.button('Add row', function () { State.addRow(); }),
-        UI.button('Delete last row', function () { State.deleteRow(State.rowCount() - 1); }, 'ghost'),
-        UI.button('Download as CSV', function () { exportCSV(); }, 'ghost'),
-        UI.button('Remove dataset', function () { State.clearDataset(); }, 'ghost danger')
+        UI.button('Add row', function () {
+          State.addRow();
+          previewPage = Math.max(0, Math.ceil(State.rowCount() / PREVIEW_PAGE_SIZE) - 1);
+          if (rootHost) render(rootHost);
+          UI.toast('Blank row added at the end of the dataset.');
+        }),
+        UI.button('Delete last row', function () {
+          if (!State.rowCount()) return;
+          State.deleteRow(State.rowCount() - 1);
+          UI.toast('Last row deleted.');
+        }, 'ghost'),
+        UI.button('Download as CSV', function () { exportCSV(); UI.toast('CSV exported.', 'ok'); }, 'ghost'),
+        UI.button('Remove dataset', function () { State.clearDataset(); UI.toast('Dataset removed.'); }, 'ghost danger')
       ]),
       typeCard,
       preview
@@ -249,7 +279,7 @@
     var rows = ds.columns.map(function (c, ci) {
       // Compare the stored type against a fresh read of the same column.
       var guess = State.detectColumn(ds.rows.map(function (r) { return r[ci]; }));
-      return { name: c.name, type: c.type, detail: typeDetail(c), guess: guess.type };
+      return { name: c.name, type: c.type, detail: typeDetail(c), guess: guess.type, ci: ci };
     });
     var cols = [
       { key: 'name', label: 'Variable', align: 'left', mono: false },
@@ -260,7 +290,7 @@
              { value: 'identifier', label: 'Identifier (exclude from analysis)' }],
             r.type,
             function (v) { State.setColumnType(r.name, v); },
-            { class: 'input input-sm', 'aria-label': 'Type for ' + r.name }
+            { class: 'input input-sm', id: 'type_' + r.ci, 'aria-label': 'Type for ' + r.name }
           );
         }
       },
@@ -282,26 +312,51 @@
 
   function previewTable() {
     var ds = State.get().dataset;
-    var limit = Math.min(ds.rows.length, PREVIEW_ROWS);
+    var pageCount = Math.max(1, Math.ceil(ds.rows.length / PREVIEW_PAGE_SIZE));
+    if (previewPage >= pageCount) previewPage = pageCount - 1;
+    if (previewPage < 0) previewPage = 0;
+    var start = previewPage * PREVIEW_PAGE_SIZE;
+    var limit = Math.min(ds.rows.length, start + PREVIEW_PAGE_SIZE);
     var rows = [];
-    for (var i = 0; i < limit; i++) rows.push({ i: i, cells: ds.rows[i] });
-    var cols = [{ key: 'i', label: '#', mono: true }].concat(ds.columns.map(function (c, ci) {
+    for (var i = start; i < limit; i++) rows.push({ i: i, cells: ds.rows[i] });
+    var cols = [{ key: 'i', label: '#', mono: true, render: function (r) { return el('span', { class: 'row-num mono', text: String(r.i + 1) }); } }].concat(ds.columns.map(function (c, ci) {
       return {
         key: 'c' + ci, label: c.name, align: 'left', mono: false, render: function (r) {
           return el('input', {
             class: 'cell-input' + (c.type === 'continuous' ? ' is-num' : ''),
             value: r.cells[ci],
+            name: 'cell-r' + (r.i + 1) + '-c' + ci,
             'aria-label': c.name + ' row ' + (r.i + 1),
-            onchange: function (e) { State.updateCell(r.i, c.name, e.target.value); },
+            onchange: function (e) {
+              var label = c.name + ' row ' + (r.i + 1);
+              State.updateCell(r.i, c.name, e.target.value);
+              // The router rebuilt this page synchronously; put the cursor
+              // back in the same cell so editing several values flows.
+              var again = document.querySelector('input[aria-label="' + label.replace(/"/g, '\\"') + '"]');
+              if (again) { again.focus(); again.select(); }
+            },
             onkeydown: function (e) { if (e.key === 'Enter') e.target.blur(); }
           });
         }
       };
     }));
-    var caption = ds.rows.length > limit
-      ? 'Showing the first ' + limit + ' of ' + ds.rows.length + ' rows. Edits apply immediately; analyses always use the full dataset.'
-      : 'Edit any cell to correct your data. Analyses use all ' + ds.rows.length + ' rows.';
-    return UI.card('Data preview', [UI.table(cols, rows)], caption);
+    var caption = ds.rows.length + ' rows total. Edits apply immediately; analyses always use the full dataset.';
+    var body = [UI.table(cols, rows)];
+    if (pageCount > 1) {
+      body.push(el('div', { class: 'pager' }, [
+        UI.button('← Previous', function () { if (previewPage > 0) { previewPage--; render(rootHost); } }, 'ghost'),
+        el('span', { class: 'pager-status mono', text: 'Rows ' + (start + 1) + '–' + limit + ' of ' + ds.rows.length }),
+        UI.button('Next →', function () { if (previewPage < pageCount - 1) { previewPage++; render(rootHost); } }, 'ghost')
+      ]));
+    }
+    var card = UI.card('Data preview', body, caption);
+    // Disable pager buttons at the bounds after construction.
+    var btns = card.querySelectorAll('.pager .btn');
+    if (btns.length === 2) {
+      btns[0].disabled = previewPage === 0;
+      btns[1].disabled = previewPage >= pageCount - 1;
+    }
+    return card;
   }
 
   function exportCSV() {

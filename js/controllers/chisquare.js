@@ -30,8 +30,12 @@
 
     var out = el('div', { class: 'stack' });
     out.appendChild(UI.card('Analysis', [el('div', { class: 'stack' }, [
-      UI.field('Row variable', UI.select(cats.map(function (v) { return { value: v, label: v }; }), cfg.row, function (v) { cfg.row = v; run(); })),
-      UI.field('Column variable', UI.select(cats.map(function (v) { return { value: v, label: v }; }), cfg.col, function (v) { cfg.col = v; run(); })),
+      UI.field('Row variable', UI.select(cats.map(function (v) { return { value: v, label: v }; }), cfg.row, function (v) {
+        cfg.row = v;
+        if (cfg.col === v) cfg.col = cats.filter(function (c) { return c !== v; })[0] || '';
+        render(host);
+      })),
+      UI.field('Column variable', UI.select(cats.filter(function (v) { return v !== cfg.row; }).map(function (v) { return { value: v, label: v }; }), cfg.col, function (v) { cfg.col = v; run(); })),
       UI.field('Significance level', UI.select([
         { value: '0.01', label: '0.01 (99% confidence)' },
         { value: '0.05', label: '0.05 (95% confidence)' },
@@ -167,7 +171,7 @@
     if (r.p < c.alpha) {
       s += c.row + ' and ' + c.col + ' are associated (χ²(' + r.df + ', N = ' + r.N + ') = ' + Stats.fmt(r.chi2) + ', ' + Stats.fmtPWith(r.p) + '). ';
       s += "Cramér's V of " + Stats.fmt(r.cramersV) + ' indicates a ' + Stats.vLabel(r.cramersV) + ' association. ';
-      s += 'The null hypothesis of independence is rejected, so knowing a respondent\u2019s ' + c.row + ' gives you useful information about their ' + c.col + '. ';
+      s += 'The null hypothesis of independence is rejected, so knowing ' + c.row + ' gives you useful information about ' + c.col + '. ';
     } else {
       s += c.row + ' and ' + c.col + ' are not associated (χ²(' + r.df + ', N = ' + r.N + ') = ' + Stats.fmt(r.chi2) + ', ' + Stats.fmtPWith(r.p) + '). ';
       s += 'There is not enough evidence to conclude the two variables are related. This is not proof that they are unrelated; the sample may be too small to detect a real association. ';

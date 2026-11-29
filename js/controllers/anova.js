@@ -30,6 +30,16 @@
     if (!cfg.dependent || cont.indexOf(cfg.dependent) === -1) cfg.dependent = cont[0];
     if (!cfg.factor || cats.indexOf(cfg.factor) === -1) cfg.factor = cats[0];
 
+    var tukeyBtn = UI.button(cfg.tukey ? 'Tukey post-hoc: on' : 'Tukey post-hoc: off', function () {
+      cfg.tukey = !cfg.tukey;
+      tukeyBtn.textContent = cfg.tukey ? 'Tukey post-hoc: on' : 'Tukey post-hoc: off';
+      tukeyBtn.classList.toggle('is-on', cfg.tukey);
+      tukeyBtn.setAttribute('aria-pressed', cfg.tukey ? 'true' : 'false');
+      run();
+    }, 'ghost');
+    tukeyBtn.classList.toggle('is-on', cfg.tukey);
+    tukeyBtn.setAttribute('aria-pressed', cfg.tukey ? 'true' : 'false');
+
     var out = el('div', { class: 'stack' });
     out.appendChild(UI.card('Analysis', [el('div', { class: 'stack' }, [
       UI.field('Continuous variable (the outcome)', UI.select(cont.map(function (v) { return { value: v, label: v }; }), cfg.dependent, function (v) { cfg.dependent = v; run(); })),
@@ -41,7 +51,7 @@
       ], String(cfg.alpha), function (v) { cfg.alpha = Number(v); run(); })),
       UI.buttonRow([
         UI.button('Run ANOVA', run, 'primary'),
-        UI.button(cfg.tukey ? 'Tukey post-hoc: on' : 'Tukey post-hoc: off', function () { cfg.tukey = !cfg.tukey; run(); }, 'ghost')
+        tukeyBtn
       ])
     ])]));
 
@@ -115,7 +125,7 @@
     var lev = Stats.leveneTest(usable.map(function (g) { return g.values; }));
     if (lev) {
       body.push(UI.note(lev.p < 0.05 ? 'warn' : 'info',
-        "Levene's test of equal variances: F(" + lev.df1 + ', ' + lev.df2 + ') = ' + Stats.fmt(lev.F) + ', ' + Stats.fmtPWith(lev.p).replace('***','') + '. ' +
+        "Levene's test of equal variances: F(" + lev.df1 + ', ' + lev.df2 + ') = ' + Stats.fmt(lev.F) + ', ' + Stats.fmtPBare(lev.p) + '. ' +
         (lev.p < 0.05
           ? 'Group variances differ, so the ANOVA F-test is less reliable. Inspect the boxplot; if the spread is very unequal, consider a non-parametric alternative such as Kruskal-Wallis.'
           : 'No evidence of unequal variances, so the ANOVA assumption holds.')));

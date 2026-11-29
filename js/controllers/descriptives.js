@@ -46,6 +46,7 @@
     function refresh() {
       UI.clear(results);
       if (!selected.length) { results.appendChild(UI.empty('Pick at least one variable above.')); return; }
+      var summaries = [];
       selected.forEach(function (name) {
         var values = State.numeric(name);
         if (values.length < 2) {
@@ -54,11 +55,40 @@
           return;
         }
         results.appendChild(varCard(name, values));
+        summaries.push({ name: name, values: values });
       });
+      if (summaries.length) recordResult(summaries);
     }
 
     refresh();
     host.appendChild(out);
+  }
+
+  /** Collect the descriptives into the session report. */
+  function recordResult(summaries) {
+    var rows = [['Variable', 'N', 'Mean', 'SD', 'Median', 'Min', 'Max', 'Skewness', 'Kurtosis']];
+    var first = summaries[0];
+    var norm = Stats.dAgostinoPearson(first.values);
+    summaries.forEach(function (s) {
+      var x = s.values;
+      rows.push([s.name, String(x.length), Stats.fmt(Stats.mean(x)), Stats.fmt(Stats.std(x)),
+        Stats.fmt(Stats.median(x)), Stats.fmt(Stats.min(x)), Stats.fmt(Stats.max(x)),
+        Stats.fmt(Stats.skewness(x)), Stats.fmt(Stats.kurtosis(x))]);
+    });
+    var narrative = summaries.length + ' variable' + (summaries.length === 1 ? '' : 's') + ' summarised. ' +
+      (norm.applicable
+        ? (norm.p < 0.05
+          ? first.name + ' departs significantly from a normal shape (' + Stats.fmtPBare(norm.p) + '), so parametric tests on it should be treated with caution.'
+          : first.name + ' shows no evidence against normality (' + Stats.fmtPBare(norm.p) + ').')
+        : 'Normality could not be tested for ' + first.name + ' (needs at least 8 values); read the skewness, kurtosis and Q-Q plot instead.');
+    State.addResult({
+      kind: 'Descriptive Statistics',
+      title: summaries.map(function (s) { return s.name; }).join(', '),
+      meta: summaries.length + ' variable' + (summaries.length === 1 ? '' : 's'),
+      table: rows,
+      narrative: narrative,
+      chart: Charts.histogram(first.values, first.name)
+    });
   }
 
   function varCard(name, x) {

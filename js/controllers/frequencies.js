@@ -27,6 +27,8 @@
       return;
     }
     if (!selected.length) selected = cat.slice(0, Math.min(2, cat.length));
+    selected = selected.filter(function (v) { return cat.indexOf(v) !== -1; });
+    if (!selected.length) selected = cat.slice(0, Math.min(2, cat.length));
 
     var out = el('div', { class: 'stack' });
     out.appendChild(UI.card('Choose variables', [
@@ -43,10 +45,34 @@
       UI.clear(results);
       if (!selected.length) { results.appendChild(UI.empty('Pick at least one variable above.')); return; }
       selected.forEach(function (name) { results.appendChild(varCard(name)); });
+      recordResult(selected);
     }
 
     refresh();
     host.appendChild(out);
+  }
+
+  /** Collect frequency tables into the session report. */
+  function recordResult(names) {
+    var first = table(names[0]);
+    var rows = [['Variable', 'Category', 'Count', 'Percent']];
+    names.forEach(function (name) {
+      var t = table(name);
+      t.rows.forEach(function (r) {
+        if (r.total && r.value === 'Missing' && r.count === 0) return;
+        rows.push([name, r.value, String(r.count), Stats.fmt(r.percent, 1) + '%']);
+      });
+    });
+    var top = first.rows.filter(function (r) { return !r.total; })[0];
+    State.addResult({
+      kind: 'Frequencies',
+      title: names.join(', '),
+      meta: names.length + ' variable' + (names.length === 1 ? '' : 's') + ' · ' + first.n + ' rows',
+      table: rows,
+      narrative: 'Counts and percentages for ' + names.length + ' categorical variable' + (names.length === 1 ? '' : 's') + '. ' +
+        (top ? 'The most common ' + names[0] + ' response is "' + top.value + '" at ' + Stats.fmt(top.percent, 1) + '% (' + top.count + ' of ' + first.total + ' valid responses).' : ''),
+      chart: Charts.bar(first.order, first.order.map(function (k) { return first.counts[k]; }), 'Frequency of ' + names[0], 'Rows')
+    });
   }
 
   function table(name) {
@@ -91,11 +117,11 @@
     var body = [
       UI.table(cols, t.rows, { rowClass: function (r) { return r.total ? 'row-total' : ''; } }),
       el('div', { class: 'chart-grid' }, [
-        UI.chartBox(Charts.bar(t.order, t.order.map(function (k) { return t.counts[k]; }), 'Frequency of ' + name, 'Respondents')),
+        UI.chartBox(Charts.bar(t.order, t.order.map(function (k) { return t.counts[k]; }), 'Frequency of ' + name, 'Rows')),
         UI.chartBox(Charts.pie(t.order, t.order.map(function (k) { return t.counts[k]; })))
       ]),
       UI.interpretation('Valid responses: ' + t.total + ' of ' + t.n + ' rows.' +
-        (top ? ' "' + top.value + '" is the most common response at ' + Stats.fmt(top.percent, 1) + '% (' + top.count + ' respondents).' : '') +
+        (top ? ' "' + top.value + '" is the most common response at ' + Stats.fmt(top.percent, 1) + '% (' + top.count + ' rows).' : '') +
         (valid.length > 2 ? ' There are ' + valid.length + ' distinct categories.' : ''))
     ];
 

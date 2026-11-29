@@ -36,16 +36,17 @@ to the branch root. The site is served from the repository root, so
 | Data | CSV and XLSX import, automatic column type detection, in-browser cell editing, CSV export |
 | Descriptive statistics | N, mean, median, mode, standard deviation, variance, standard error, min, max, range, IQR, skewness, kurtosis, 95% CI, D'Agostino-Pearson normality test, histogram, boxplot, Q-Q plot |
 | Frequencies | Counts, percentages, cumulative percentages, bar and donut charts |
-| T-tests | Independent samples (Student's and Welch's) and paired samples, with Cohen's d, Hedges' g, confidence intervals, and Levene's test |
+| T-tests | Independent samples (Student's and Welch's) and paired samples, with Cohen's d (paired tests use d_z, the mean difference over the SD of the differences), Hedges' g, confidence intervals, and Levene's test |
 | One-way ANOVA | F-test, variance table, eta-squared and omega-squared with confidence intervals, Tukey HSD post-hoc comparisons |
 | Correlation | Pearson and Spearman matrices with p-values and confidence intervals, pairwise detail table, scatter plot with fitted line |
 | Chi-square | Test of independence with contingency and expected-count tables, Cramér's V, stacked bar chart |
 | Linear regression | Simple and multiple regression, coefficient tables with standardised betas and VIF, model summary, residual diagnostics |
-| Report | Standalone HTML report with base64-embedded chart images, or Markdown |
+| Report | Standalone HTML report with base64-embedded chart images, or Markdown. Every section feeds it, including descriptives and frequencies; multi-column tables such as the correlation matrix keep all their columns |
 
 ## Preparing data
 
-One row per respondent, one column per variable, with a header row. StatLab
+One row per observation — a respondent, a batch, a plot — one column per
+variable, with a header row. StatLab
 detects whether each column is a continuous measurement or a category, and
 marks identifier columns (a column of unique codes like `R001`) so they are
 excluded from analysis. Any of these can be overridden on the Data screen.
@@ -61,6 +62,10 @@ JASP, and R to three decimals.
 
 Two pieces are worth noting because they are easy to get wrong:
 
+- **Skewness and kurtosis.** The adjusted Fisher-Pearson coefficients (G1, G2)
+  are computed from population central moments, matching Excel's `SKEW` and
+  `KURT` and SciPy's `skew/kurtosis(bias=False)`. Using the sample standard
+  deviation inside the moments silently scales the answer by `((n-1)/n)^1.5`.
 - **Normality.** The D'Agostino-Pearson K² test follows SciPy's formulation,
   combining the skewness and kurtosis tests. It needs at least 8 observations.
 - **Tukey HSD.** The studentized range distribution has no closed form, so its
@@ -112,7 +117,14 @@ caches them, analyses continue to work offline.
 | Key | Action |
 | --- | --- |
 | `1`–`9` | Jump to a section |
+| `G` | Show or hide the sidebar |
 | `?` | Show the shortcut list |
+| `Esc` | Close dialogs |
+
+Shortcuts are ignored while typing in a field. The interface uses Fraunces for
+headings, Instrument Sans for body text and IBM Plex Mono for numbers, on a
+graph-paper background with a dark "midnight lab" and a light "warm paper"
+theme; charts re-theme live when you switch.
 
 ## Limitations
 

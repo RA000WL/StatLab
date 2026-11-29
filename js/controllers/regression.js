@@ -33,6 +33,16 @@
       cfg.xs = first ? [first] : [];
     }
 
+    var residualBtn = UI.button(cfg.showResiduals ? 'Residual plot: on' : 'Residual plot: off', function () {
+      cfg.showResiduals = !cfg.showResiduals;
+      residualBtn.textContent = cfg.showResiduals ? 'Residual plot: on' : 'Residual plot: off';
+      residualBtn.classList.toggle('is-on', cfg.showResiduals);
+      residualBtn.setAttribute('aria-pressed', cfg.showResiduals ? 'true' : 'false');
+      run();
+    }, 'ghost');
+    residualBtn.classList.toggle('is-on', cfg.showResiduals);
+    residualBtn.setAttribute('aria-pressed', cfg.showResiduals ? 'true' : 'false');
+
     var out = el('div', { class: 'stack' });
     out.appendChild(UI.card('Analysis', [el('div', { class: 'stack' }, [
       UI.field('Outcome (the variable you want to predict)', UI.select(cont.map(function (v) { return { value: v, label: v }; }), cfg.y, function (v) {
@@ -48,9 +58,14 @@
           run();
         }
       )),
+      UI.field('Significance level', UI.select([
+        { value: '0.01', label: '0.01 (99% confidence)' },
+        { value: '0.05', label: '0.05 (95% confidence)' },
+        { value: '0.10', label: '0.10 (90% confidence)' }
+      ], String(cfg.alpha), function (v) { cfg.alpha = Number(v); run(); })),
       UI.buttonRow([
         UI.button('Run regression', run, 'primary'),
-        UI.button(cfg.showResiduals ? 'Residual plot: on' : 'Residual plot: off', function () { cfg.showResiduals = !cfg.showResiduals; run(); }, 'ghost')
+        residualBtn
       ]),
       UI.note('info', cfg.xs.length <= 1
         ? 'With one predictor this is simple linear regression. Tick a second predictor to fit a multiple regression.'
@@ -71,7 +86,9 @@
 
     var r;
     if (cfg.xs.length === 1) {
-      var p = State.pairColumns(cfg.y, cfg.xs[0]);
+      // x must be the predictor and y the outcome: pairColumns(a, b) takes
+      // its first array from column a, so the predictor goes first.
+      var p = State.pairColumns(cfg.xs[0], cfg.y);
       r = Stats.simpleRegression(p.xs, p.ys);
     } else {
       // Complete-case matrix: a row is used only when the outcome and every
@@ -260,7 +277,7 @@
     }
     if (simple) {
       var dir = r.slope > 0 ? 'higher' : 'lower';
-      s += 'Holding nothing else constant, each extra unit of ' + cfg.xs[0] + ' is associated with a ' + Stats.fmt(Math.abs(r.slope)) + ' point ' + dir + ' value of ' + cfg.y + '. ';
+      s += 'Each extra unit of ' + cfg.xs[0] + ' is associated with a ' + Stats.fmt(Math.abs(r.slope)) + ' point ' + dir + ' value of ' + cfg.y + '. ';
       s += r.pSlope < cfg.alpha
         ? 'That relationship is statistically significant, so ' + cfg.xs[0] + ' is a useful predictor.'
         : 'That relationship is not statistically significant (' + Stats.fmtPBare(r.pSlope) + '), so it does not add reliable predictive power. ';

@@ -20,7 +20,7 @@
     UI.clear(host);
     host.appendChild(el('div', { class: 'page-head' }, [
       el('h2', { class: 'page-title', text: 't-Tests' }),
-      el('p', { class: 'page-lede', text: 'Compare the average of one continuous variable either between two groups or within the same respondents.' })
+      el('p', { class: 'page-lede', text: 'Compare the average of one continuous variable either between two groups or within the same cases.' })
     ]));
 
     if (!State.hasData()) {
@@ -45,7 +45,7 @@
     out.appendChild(UI.card('Analysis', [el('div', { class: 'stack' }, [
       UI.radioList('ttest_mode', [
         { value: 'independent', label: 'Independent samples — compare two different groups' },
-        { value: 'paired', label: 'Paired samples — compare the same respondents twice' }
+        { value: 'paired', label: 'Paired samples — compare the same cases twice' }
       ], mode, function (v) { mode = v; render(host); }),
       mode === 'independent' ? independentForm(cont) : pairedForm(cont)
     ])]));
@@ -64,7 +64,7 @@
       return UI.note('warn', '"' + c.factor + '" has ' + levels.length + ' level. An independent-samples t-test needs a grouping variable with at least two groups.');
     }
     var box = el('div', { class: 'stack' }, [
-      UI.field('Continuous variable', UI.select(cont.map(function (v) { return { value: v, label: v }; }), c.dependent, function (v) { c.dependent = v; }, { disabled: !c.factor })),
+      UI.field('Continuous variable', UI.select(cont.map(function (v) { return { value: v, label: v }; }), c.dependent, function (v) { c.dependent = v; run(); })),
       UI.field('Grouping variable', UI.select([{ value: '', label: '— choose a group —' }].concat(cats.map(function (v) { return { value: v, label: v }; })), c.factor, function (v) { c.factor = v; c.groupA = ''; c.groupB = ''; render(root); }, { disabled: !cats.length })),
       cats.length ? null : UI.note('info', 'No categorical variable available, so there is nothing to group by. Open Data and mark one variable as Categorical.')
     ]);
@@ -94,7 +94,7 @@
       UI.field('After (second measurement)', UI.select(cont.map(function (v) { return { value: v, label: v }; }), c.after, function (v) { c.after = v; run(); })),
       UI.field('Significance level', alphaSelect(c.alpha, function (v) { c.alpha = Number(v); run(); })),
       UI.buttonRow([UI.button('Run t-test', function () { run(); }, 'primary')]),
-      UI.note('info', 'Both variables must come from the same respondents in the same row order. StatLab pairs them row by row and drops rows where either value is blank.')
+      UI.note('info', 'Both variables must come from the same cases in the same row order. StatLab pairs them row by row and drops rows where either value is blank.')
     ]);
   }
 
@@ -178,7 +178,9 @@
       summary.push(UI.note(lev.p < 0.05 ? 'warn' : 'info',
         "Levene's test of equal variances: F(" + lev.df1 + ', ' + lev.df2 + ') = ' + Stats.fmt(lev.F) + ', ' + Stats.fmtPBare(lev.p) + '. ' +
         (lev.p < 0.05
-          ? 'The group variances differ significantly, so Welch\'s t-test is the appropriate result here.'
+          ? (c.equalVariances
+            ? 'The group variances differ significantly, so the equal-variances assumption is violated. Switch to Welch\'s t-test above for the appropriate result.'
+            : 'The group variances differ significantly, which is exactly what Welch\'s t-test is designed for — the result above is the appropriate one.')
           : 'No evidence that the variances differ, so the equal-variances assumption is reasonable.')));
     }
 
@@ -189,7 +191,7 @@
       { key: 'note', label: 'Interpretation', align: 'left', mono: false, render: function (row) { return el('span', { class: 'muted', text: row.note }); } }
     ], [
       { k: "Cohen's d", v: Stats.fmt(d), note: 'Groups differ by ' + Stats.dLabel(d) + ' standard deviations. ' + (dci ? '95% CI [' + Stats.fmt(dci[0]) + ', ' + Stats.fmt(dci[1]) + '].' : '') },
-      { k: "Hedges' g", v: Stats.fmt(g), note: "Cohen's d with a small-sample correction. Prefer this when either group has fewer than about 20 respondents." }
+      { k: "Hedges' g", v: Stats.fmt(g), note: "Cohen's d with a small-sample correction. Prefer this when either group has fewer than about 20 cases." }
     ]));
 
     summary.push(UI.verdict(r.p, c.alpha));
@@ -234,8 +236,10 @@
     }
     var r = Stats.pairedT(p.xs, p.ys);
     if (!r) { host.appendChild(UI.empty('Not enough complete pairs to run this test.')); return; }
-    var d = Stats.cohensD(p.xs, p.ys);
-    var dci = Stats.dCI(d, p.xs.length, p.ys.length);
+    // Paired effect size uses the SD of the differences (d_z), not the pooled
+    // SD of the two conditions — the pairing is the whole point of the test.
+    var d = Stats.cohensDz(r.diffs);
+    var dci = Stats.dzCI(d, r.n);
     var diffs = r.diffs;
     var normalDiff = Stats.dAgostinoPearson(diffs);
 
@@ -246,7 +250,7 @@
         ['p', Stats.fmtP(r.p) + Stats.stars(r.p)],
         ['Mean difference', Stats.fmt(r.meanDiff)],
         ['95% CI', '[' + Stats.fmt(r.ci[0]) + ', ' + Stats.fmt(r.ci[1]) + ']'],
-        ["Cohen's d", Stats.fmt(d) + ' (' + Stats.dLabel(d) + ')']
+        ["Cohen's d (paired)", Stats.fmt(d) + ' (' + Stats.dLabel(d) + ')']
       ]),
       el('h4', { class: 'sub-head', text: 'Condition summaries' }),
       UI.table([
@@ -259,7 +263,7 @@
         { g: c.before, n: p.xs.length, mean: Stats.fmt(r.meanBefore), sd: Stats.fmt(Stats.std(p.xs)), sem: Stats.fmt(Stats.sem(p.xs)) },
         { g: c.after, n: p.ys.length, mean: Stats.fmt(r.meanAfter), sd: Stats.fmt(Stats.std(p.ys)), sem: Stats.fmt(Stats.sem(p.ys)) }
       ]),
-      UI.note('info', 'A paired test looks at the difference within each respondent, so the two columns must line up row by row. ' + r.n + ' complete pairs were used' + (r.dropped ? ', ' + r.dropped + ' dropped' : '') + '.'),
+      UI.note('info', 'A paired test looks at the difference within each case, so the two columns must line up row by row. ' + r.n + ' complete pairs were used' + (r.dropped ? ', ' + r.dropped + ' dropped' : '') + '.'),
       el('h4', { class: 'sub-head', text: 'Assumption check on the differences' }),
       normalDiff.applicable
         ? UI.verdict(normalDiff.p, 0.05, 'K² = ' + Stats.fmt(normalDiff.K2) + ', ' + Stats.fmtPWith(normalDiff.p))
@@ -274,7 +278,7 @@
         { key: 'k', label: 'Measure', align: 'left', mono: false },
         { key: 'v', label: 'Value' },
         { key: 'note', label: 'Interpretation', align: 'left', mono: false, render: function (row) { return el('span', { class: 'muted', text: row.note }); } }
-      ], [{ k: "Cohen's d", v: Stats.fmt(d), note: 'The change is ' + Stats.dLabel(d) + ' standard deviations.' + (dci ? ' 95% CI [' + Stats.fmt(dci[0]) + ', ' + Stats.fmt(dci[1]) + '].' : '') }]),
+      ], [{ k: "Cohen's d (paired)", v: Stats.fmt(d), note: 'Mean difference divided by the SD of the differences (d_z): the change is ' + Stats.dLabel(d) + ' in within-person terms.' + (dci ? ' 95% CI [' + Stats.fmt(dci[0]) + ', ' + Stats.fmt(dci[1]) + '].' : '') }]),
       UI.verdict(r.p, c.alpha),
       UI.interpretation(pairedProse(r.p, c.alpha, r.meanDiff, r.ci, c.before, c.after, d, r.n)),
       UI.chartBox(Charts.histogram(diffs, 'Difference (' + c.before + ' − ' + c.after + ')'),
@@ -297,7 +301,7 @@
         ['Mean ' + c.after, Stats.fmt(r.meanAfter)],
         ['Mean difference', Stats.fmt(r.meanDiff)],
         ['95% CI', '[' + Stats.fmt(r.ci[0]) + ', ' + Stats.fmt(r.ci[1]) + ']'],
-        ["Cohen's d", Stats.fmt(d)]
+        ["Cohen's d (paired, d_z)", Stats.fmt(d) + (dci ? '  [' + Stats.fmt(dci[0]) + ', ' + Stats.fmt(dci[1]) + ']' : '')]
       ],
       narrative: pairedProse(r.p, c.alpha, r.meanDiff, r.ci, c.before, c.after, d, r.n),
       chart: Charts.histogram(diffs, 'Difference')
@@ -312,7 +316,7 @@
       (higher ? 'higher' : 'lower') + ' in ' + (higher ? gA : gB) + ' than in ' +
       (higher ? gB : gA) + ' (95% CI ' + Stats.fmt(ci[0]) + ' to ' + Stats.fmt(ci[1]) + '). ';
     if (p < alpha) {
-      s += 'The difference is statistically significant at the ' + alpha + ' level (' + Stats.stars(p) + '), so it is unlikely to be due to sampling chance alone. ';
+      s += 'The difference is statistically significant at the ' + alpha + ' level' + (Stats.stars(p) ? ' (' + Stats.stars(p) + ')' : '') + ', so it is unlikely to be due to sampling chance alone. ';
       s += "Cohen's d of " + Stats.fmt(d) + ' puts the gap at ' + Stats.dLabel(d) +
         ' in size, which means the groups differ ' +
         (Math.abs(d) >= 0.8 ? 'a great deal' : Math.abs(d) >= 0.5 ? 'clearly' : Math.abs(d) >= 0.2 ? 'a little' : 'only marginally') +
@@ -333,15 +337,15 @@
   function pairedProse(p, alpha, md, ci, before, after, d, n) {
     var dir = md > 0 ? 'increased' : 'decreased';
     var s = 'From ' + before + ' to ' + after + ', the average score ' + dir + ' by ' + Stats.fmt(Math.abs(md)) +
-      ' points across ' + n + ' respondents (95% CI ' + Stats.fmt(ci[0]) + ' to ' + Stats.fmt(ci[1]) + '). ';
+      ' points across ' + n + ' cases (95% CI ' + Stats.fmt(ci[0]) + ' to ' + Stats.fmt(ci[1]) + '). ';
     if (p < alpha) {
-      s += 'This change is statistically significant at the ' + alpha + ' level (' + Stats.stars(p) + '). ';
-      s += "Cohen's d of " + Stats.fmt(d) + ' describes the change as ' + Stats.dLabel(d) + ' relative to the variability of the scores. ';
+      s += 'This change is statistically significant at the ' + alpha + ' level' + (Stats.stars(p) ? ' (' + Stats.stars(p) + ')' : '') + '. ';
+      s += "Cohen's d of " + Stats.fmt(d) + ' describes the change as ' + Stats.dLabel(d) + ' relative to the variability of the within-person differences. ';
     } else {
       s += 'This change is not statistically significant at the ' + alpha + ' level (' + Stats.fmtPBare(p) + '), so the evidence does not support a real change. ';
     }
     return s.trim();
   }
 
-  global.TTestController = { render: render, reset: function () { cfg.independent = { dependent: '', factor: '', equalVariances: true, alpha: 0.05 }; cfg.paired = { before: '', after: '', alpha: 0.05 }; } };
+  global.TTestController = { render: render, reset: function () { cfg.independent = { dependent: '', factor: '', groupA: '', groupB: '', equalVariances: true, alpha: 0.05 }; cfg.paired = { before: '', after: '', alpha: 0.05 }; } };
 })(window);
